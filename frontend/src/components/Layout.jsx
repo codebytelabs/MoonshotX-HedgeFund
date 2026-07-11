@@ -2,36 +2,71 @@ import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { useWebSocket } from '../hooks/useWebSocket';
+import { useAccount } from '../context/AccountContext';
+import AccountSwitcher from './AccountSwitcher';
+import { ACCOUNTS } from '../lib/accounts';
+
 import {
   LayoutDashboard, TrendingUp, Brain, BarChart2, List, Settings,
-  Radio, AlertTriangle, Wifi, WifiOff, Activity
+  AlertTriangle, Wifi, WifiOff, Activity, PieChart, FileText,
 } from 'lucide-react';
 
-const API = (process.env.REACT_APP_BACKEND_URL || '') + '/api';
-
 const NAV_ITEMS = [
-  { path: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { path: '/positions', icon: TrendingUp, label: 'Positions' },
-  { path: '/brain', icon: Brain, label: 'Agent Brain' },
+  { path: '/', icon: LayoutDashboard, label: 'Portfolio' },
+  { path: '/positions', icon: TrendingUp, label: 'Holdings' },
+  { path: '/allocation', icon: PieChart, label: 'Allocation' },
+  { path: '/theses', icon: FileText, label: 'Theses' },
+  { path: '/brain', icon: Brain, label: 'Research' },
   { path: '/performance', icon: BarChart2, label: 'Performance' },
-  { path: '/universe', icon: List, label: 'Universe' },
+  { path: '/universe', icon: List, label: 'Watchlist' },
   { path: '/settings', icon: Settings, label: 'Settings' },
 ];
 
 export default function Layout({ children }) {
   const location = useLocation();
+  const { apiBase, accountId, setAccountId } = useAccount();
   const { connected, lastEvent } = useWebSocket();
   const [systemStatus, setSystemStatus] = useState({
     is_running: false, is_halted: false, regime: 'neutral',
     daily_pnl: 0, llm_cost_today: 0, loop_count: 0,
   });
+  const [accountSummaries, setAccountSummaries] = useState({});
   const [halting, setHalting] = useState(false);
 
   useEffect(() => {
-    const fetch = () => axios.get(`${API}/system/status`)
+    const fetch = () => axios.get(`${apiBase}/system/status`)
       .then(r => setSystemStatus(r.data)).catch(() => {});
     fetch();
     const interval = setInterval(fetch, 10000);
+    return () => clearInterval(interval);
+  }, [apiBase]);
+
+  useEffect(() => {
+    const fetchAll = async () => {
+      const results = await Promise.allSettled(
+        ACCOUNTS.map(async (a) => {
+          const [statusRes, accountRes] = await Promise.all([
+            axios.get(`${a.apiUrl}/system/status`, { timeout: 8000 }),
+            axios.get(`${a.apiUrl}/account`, { timeout: 8000 }),
+          ]);
+          return {
+            id: a.id,
+            label: a.label,
+            equity: accountRes.data?.equity,
+            daily_pnl: accountRes.data?.daily_pnl,
+            is_running: statusRes.data?.is_running,
+          };
+        }),
+      );
+      const next = {};
+      results.forEach((r, i) => {
+        if (r.status === 'fulfilled') next[r.value.id] = r.value;
+        else next[ACCOUNTS[i].id] = { id: ACCOUNTS[i].id, label: ACCOUNTS[i].label, offline: true };
+      });
+      setAccountSummaries(next);
+    };
+    fetchAll();
+    const interval = setInterval(fetchAll, 20000);
     return () => clearInterval(interval);
   }, []);
 
@@ -58,7 +93,7 @@ export default function Layout({ children }) {
     if (!window.confirm('EMERGENCY HALT: Close all positions and stop all trading?')) return;
     setHalting(true);
     try {
-      await axios.post(`${API}/system/emergency-halt`);
+      await axios.post(`${apiBase}/system/emergency-halt`);
     } catch (e) {}
     setHalting(false);
   };
@@ -88,7 +123,7 @@ export default function Layout({ children }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Activity size={18} color="var(--primary)" />
             <span style={{ fontFamily: 'JetBrains Mono', fontWeight: 700, fontSize: 15, color: 'var(--primary)', letterSpacing: '0.05em' }}>
-              MOONSHOTX
+              MOONSHOTX HEDGEFUND
             </span>
             <span style={{ fontFamily: 'JetBrains Mono', fontSize: 10, color: 'var(--text-muted)', letterSpacing: '0.1em' }}>v1.1</span>
           </div>
@@ -106,7 +141,41 @@ export default function Layout({ children }) {
         </div>
 
         {/* Center stats */}
-        <div className="hidden lg:flex" style={{ alignItems: 'center', gap: 24 }}>
+        <div className="hidden lg:flex" style={{ alignItems: 'center', gap: 16 }}>
+          <AccountSwitcher />
+          <div style={{ display: 'flex', gap: 8 }}>
+            {ACCOUNTS.map((a) => {
+              const s = accountSummaries[a.id];
+              const active = a.id === accountId;
+              const pnl = s?.daily_pnl;
+              const pnlColor = pnl == null ? 'var(--text-muted)' : pnl >= 0 ? 'var(--success)' : '#FF3B30';
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => setAccountId(a.id)}
+                  style={{
+                    background: active ? 'rgba(0,229,255,0.08)' : 'transparent',
+                    border: `1px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
+                    padding: '4px 8px',
+                    cursor: 'pointer',
+                    fontFamily: 'JetBrains Mono',
+                    fontSize: 9,
+                    color: 'var(--text-secondary)',
+                  }}
+                  title={s?.offline ? 'Offline' : `${a.label} equity`}
+                >
+                  <div style={{ letterSpacing: '0.08em', color: active ? 'var(--primary)' : 'var(--text-muted)' }}>{a.label}</div>
+                  <div style={{ color: s?.offline ? 'var(--text-muted)' : 'var(--text-primary)' }}>
+                    {s?.offline ? '—' : s?.equity != null ? `$${Number(s.equity).toLocaleString(undefined, { maximumFractionDigits: 0 })}` : '…'}
+                  </div>
+                  {!s?.offline && pnl != null && (
+                    <div style={{ color: pnlColor, fontSize: 8 }}>{pnl >= 0 ? '+' : ''}{pnl.toFixed(0)} today</div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>REGIME</span>
             <span className={`${regimeClass}`} style={{
@@ -167,6 +236,7 @@ export default function Layout({ children }) {
         gap: 16,
         alignItems: 'center'
       }}>
+        <AccountSwitcher compact />
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>REGIME</span>
           <span className={`${regimeClass}`} style={{
@@ -233,8 +303,9 @@ export default function Layout({ children }) {
 
           {/* System status in sidebar bottom */}
           <div style={{ marginTop: 'auto', padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
-            <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em', marginBottom: 4 }}>
-              PAPER TRADING
+            <AccountSwitcher compact />
+            <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em', marginTop: 8, marginBottom: 4 }}>
+              PAPER FUND
             </div>
             <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono' }}>
               Alpaca Markets

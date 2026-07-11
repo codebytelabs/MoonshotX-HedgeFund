@@ -3,16 +3,17 @@ import axios from 'axios';
 import { X, Sunrise, AlertTriangle, TrendingUp, TrendingDown, Target, Zap, Activity } from 'lucide-react';
 import { formatLocalDateTime } from '../utils/time';
 
-const API = (process.env.REACT_APP_BACKEND_URL || '') + '/api';
+import { useAccount } from '../context/AccountContext';
 
 export default function MorningBriefModal({ onClose }) {
+  const { apiBase } = useAccount();
   const [brief, setBrief] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function fetchBrief() {
       try {
-        const res = await axios.get(`${API}/morning-brief`);
+        const res = await axios.get(`${apiBase}/morning-brief`);
         setBrief(res.data);
       } catch (e) {
         console.error(e);
@@ -21,7 +22,7 @@ export default function MorningBriefModal({ onClose }) {
       }
     }
     fetchBrief();
-  }, []);
+  }, [apiBase]);
 
   return (
     <div style={{

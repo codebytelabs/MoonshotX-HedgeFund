@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 
-const API = (process.env.REACT_APP_BACKEND_URL || '') + '/api';
+import { useAccount } from '../context/AccountContext';
 
 const CONFIG_ITEMS = [
   { section: 'RISK MANAGEMENT', items: [
@@ -30,16 +30,17 @@ const CONFIG_ITEMS = [
 ];
 
 export default function Settings() {
+  const { apiBase, account: activeAccount } = useAccount();
   const [status, setStatus] = useState(null);
   const [account, setAccount] = useState(null);
   const [config, setConfig] = useState(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    axios.get(`${API}/system/status`).then(r => setStatus(r.data)).catch(() => {});
-    axios.get(`${API}/account`).then(r => setAccount(r.data)).catch(() => {});
-    axios.get(`${API}/config`).then(r => setConfig(r.data)).catch(() => {});
-  }, []);
+    axios.get(`${apiBase}/system/status`).then(r => setStatus(r.data)).catch(() => {});
+    axios.get(`${apiBase}/account`).then(r => setAccount(r.data)).catch(() => {});
+    axios.get(`${apiBase}/config`).then(r => setConfig(r.data)).catch(() => {});
+  }, [apiBase]);
 
   const handleSave = () => {
     setSaved(true);
@@ -60,6 +61,7 @@ export default function Settings() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 24 }}>
           {[
             { label: 'SYSTEM STATUS', value: status?.is_halted ? 'HALTED' : status?.is_running ? 'RUNNING' : 'IDLE', color: status?.is_running ? 'var(--success)' : status?.is_halted ? 'var(--danger)' : 'var(--text-muted)' },
+            { label: 'ACTIVE ACCOUNT', value: activeAccount.label, color: 'var(--primary)' },
             { label: 'BROKER', value: 'Alpaca Paper', color: 'var(--primary)' },
             { label: 'LLM PROVIDER', value: 'Anthropic Claude', color: 'var(--primary)' },
             { label: 'ACCOUNT STATUS', value: account?.status?.toUpperCase() || '—', color: account?.status === 'ACTIVE' ? 'var(--success)' : 'var(--text-muted)' },

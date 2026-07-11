@@ -7,9 +7,9 @@ import {
 } from 'recharts';
 import { Play, Square, TrendingUp, TrendingDown, Sunrise } from 'lucide-react';
 import { LOCAL_TZ_ABBR, ET_TZ_ABBR, nowET, nowLocal, formatLocalDateTime } from '../utils/time';
+import { useAccount } from '../context/AccountContext';
 import MorningBriefModal from '../components/MorningBriefModal';
 
-const API = (process.env.REACT_APP_BACKEND_URL || '') + '/api';
 const n = v => (v != null && v !== '' ? Number(v) : null);
 
 function StatCard({ label, value, sub, color = 'var(--text-primary)', testId }) {
@@ -56,6 +56,7 @@ const TIMEFRAMES = ['5m', '1H', '6H', '1D', '1W'];
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { apiBase } = useAccount();
   const { connected, lastEvent } = useWebSocket();
   const [account, setAccount] = useState(null);
   const [positions, setPositions] = useState([]);
@@ -72,10 +73,11 @@ export default function Dashboard() {
   const [showBriefModal, setShowBriefModal] = useState(false);
   const [showSpy, setShowSpy] = useState(false);
   const [showQqq, setShowQqq] = useState(false);
+  const [fundMode, setFundMode] = useState(false);
 
   const fetchNav = useCallback(async (tf) => {
     try {
-      const r = await axios.get(`${API}/nav?timeframe=${tf}`);
+      const r = await axios.get(`${apiBase}/nav?timeframe=${tf}`);
       const rawPts = r.data.data || [];
 
       // ── Find shared anchor point ──────────────────────────────────────────
@@ -122,18 +124,19 @@ export default function Dashboard() {
       });
       setNavData(pts);
     } catch (e) { console.error('fetchNav error', e); }
-  }, []);
+  }, [apiBase]);
 
 
   const fetchData = useCallback(async () => {
     try {
-      const [accR, posR, regR, statusR, logsR, perfR] = await Promise.all([
-        axios.get(`${API}/account`),
-        axios.get(`${API}/positions`),
-        axios.get(`${API}/regime`),
-        axios.get(`${API}/system/status`),
-        axios.get(`${API}/agent-logs?limit=50`),
-        axios.get(`${API}/performance`),
+      const [accR, posR, regR, statusR, logsR, perfR, fundR] = await Promise.all([
+        axios.get(`${apiBase}/account`),
+        axios.get(`${apiBase}/positions`),
+        axios.get(`${apiBase}/regime`),
+        axios.get(`${apiBase}/system/status`),
+        axios.get(`${apiBase}/agent-logs?limit=50`),
+        axios.get(`${apiBase}/performance`),
+        axios.get(`${apiBase}/fund/status`).catch(() => null),
       ]);
       setAccount(accR.data);
       setPositions(posR.data);
@@ -141,8 +144,10 @@ export default function Dashboard() {
       setStatus(statusR.data);
       setAgentLogs(logsR.data);
       setPerf(perfR.data);
+      const fm = fundR?.data?.fund_mode ?? fundR?.data?.mode === 'fund';
+      setFundMode(Boolean(fm));
     } catch (e) {}
-  }, []);
+  }, [apiBase]);
 
   useEffect(() => {
     fetchData();
@@ -195,10 +200,10 @@ export default function Dashboard() {
     setStarting(true);
     try {
       if (status.is_running) {
-        await axios.post(`${API}/system/stop`);
+        await axios.post(`${apiBase}/system/stop`);
       } else {
-        if (status.is_halted) await axios.post(`${API}/system/reset`);
-        await axios.post(`${API}/system/start`);
+        if (status.is_halted) await axios.post(`${apiBase}/system/reset`);
+        await axios.post(`${apiBase}/system/start`);
       }
       await fetchData();
     } catch (e) {}
@@ -214,8 +219,16 @@ export default function Dashboard() {
       {/* Header row */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-5 gap-4">
         <div>
-          <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--text-primary)' }}>
-            TRADING DASHBOARD
+          <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 10 }}>
+            FUND OVERVIEW
+            {fundMode && (
+              <span style={{
+                fontFamily: 'JetBrains Mono', fontSize: 9, fontWeight: 700, letterSpacing: '0.12em',
+                padding: '3px 8px', border: '1px solid var(--border-active)', color: 'var(--primary)',
+              }}>
+                FUND MODE
+              </span>
+            )}
           </h1>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span>{account?.is_market_open ? '🟢 Market Open' : '🔴 Market Closed'}</span>
@@ -239,7 +252,7 @@ export default function Dashboard() {
               <span style={{ color: 'rgba(255,255,255,0.4)' }}> {LOCAL_TZ_ABBR}</span>
             </span>
             <span style={{ color: 'rgba(255,255,255,0.12)' }}>│</span>
-            <span>Paper Trading</span>
+            <span>Paper Fund</span>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -308,7 +321,7 @@ export default function Dashboard() {
         />
         <StatCard
           testId="open-positions-stat"
-          label="OPEN POSITIONS"
+          label="HOLDINGS"
           value={positions.length}
           sub={`${regime ? `Max ${[5,4,3,0,0,0][['bull','neutral','fear','choppy','bear_mode','extreme_fear'].indexOf(regime.regime)] ?? 4}` : ''} in ${regime?.regime || 'neutral'}`}
           color="var(--primary)"
@@ -478,7 +491,7 @@ export default function Dashboard() {
       <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', marginBottom: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 20px', borderBottom: '1px solid var(--border)' }}>
           <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.15em' }}>
-            OPEN POSITIONS ({positions.length})
+            HOLDINGS ({positions.length})
           </div>
           <button
             onClick={() => navigate('/positions')}
@@ -503,7 +516,7 @@ export default function Dashboard() {
             </thead>
             <tbody>
               {positions.length === 0 ? (
-                <tr><td colSpan={13} style={{ padding: '30px 14px', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 11 }}>NO OPEN POSITIONS — WAITING FOR ENTRY SIGNALS</td></tr>
+                <tr><td colSpan={13} style={{ padding: '30px 14px', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 11 }}>NO HOLDINGS — AWAITING ALLOCATION</td></tr>
               ) : (
                 positions.map(pos => {
                   const pnlPos = n(pos.unrealized_pnl) >= 0;

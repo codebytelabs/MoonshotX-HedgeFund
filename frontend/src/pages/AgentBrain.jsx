@@ -4,7 +4,7 @@ import { useWebSocket } from '../hooks/useWebSocket';
 import { Check, X, Clock, Brain, ChevronRight } from 'lucide-react';
 import { formatLocalDateTime, formatLocalTime, LOCAL_TZ_ABBR } from '../utils/time';
 
-const API = (process.env.REACT_APP_BACKEND_URL || '') + '/api';
+import { useAccount } from '../context/AccountContext';
 
 const AGENT_NODES = [
   { id: 'technical', name: 'Technical Analyst', tier: 'Q', role: 'analyst', col: 0, row: 0 },
@@ -74,6 +74,7 @@ function AgentCard({ agent, status, result }) {
 }
 
 export default function AgentBrain() {
+  const { apiBase } = useAccount();
   const { lastEvent } = useWebSocket();
   const [agentLogs, setAgentLogs] = useState([]);
   const [selectedLog, setSelectedLog] = useState(null);
@@ -85,10 +86,10 @@ export default function AgentBrain() {
 
   const fetchLogs = useCallback(async () => {
     try {
-      const r = await axios.get(`${API}/agent-logs?limit=15`);
+      const r = await axios.get(`${apiBase}/agent-logs?limit=15`);
       setAgentLogs(r.data);
     } catch (e) {}
-  }, []);
+  }, [apiBase]);
 
   useEffect(() => {
     fetchLogs();
@@ -122,10 +123,10 @@ export default function AgentBrain() {
     setLiveAgents({});
     setLiveActivity([]);
     try {
-      const r = await axios.post(`${API}/trading/analyze/${analyzeTicker.toUpperCase()}`);
+      const r = await axios.post(`${apiBase}/trading/analyze/${analyzeTicker.toUpperCase()}`);
       await fetchLogs();
       if (r.data.decision_id) {
-        setSelectedLog(await axios.get(`${API}/agent-logs/${r.data.decision_id}`).then(rr => rr.data));
+        setSelectedLog(await axios.get(`${apiBase}/agent-logs/${r.data.decision_id}`).then(rr => rr.data));
       }
     } catch (e) {}
     setAnalyzing(false);
@@ -133,7 +134,7 @@ export default function AgentBrain() {
 
   const selectLog = async (log) => {
     try {
-      const r = await axios.get(`${API}/agent-logs/${log.decision_id}`);
+      const r = await axios.get(`${apiBase}/agent-logs/${log.decision_id}`);
       setSelectedLog(r.data);
     } catch (e) {}
   };
@@ -149,7 +150,7 @@ export default function AgentBrain() {
     <div style={{ padding: 24, height: 'calc(100vh - 52px)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexShrink: 0 }}>
         <div>
-          <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em' }}>AGENT BRAIN</h1>
+          <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em' }}>RESEARCH</h1>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>12-agent autonomous decision pipeline</div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>

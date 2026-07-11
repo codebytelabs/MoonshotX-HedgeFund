@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { RefreshCw, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 
-const API = (process.env.REACT_APP_BACKEND_URL || '') + '/api';
+import { useAccount } from '../context/AccountContext';
 
 function ScoreBar({ value, max = 1, color = 'var(--primary)' }) {
   return (
@@ -18,6 +18,7 @@ function ScoreBar({ value, max = 1, color = 'var(--primary)' }) {
 }
 
 export default function Universe() {
+  const { apiBase } = useAccount();
   const [stocks, setStocks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState('composite_score');
@@ -25,11 +26,11 @@ export default function Universe() {
   const fetchUniverse = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await axios.get(`${API}/universe`);
+      const r = await axios.get(`${apiBase}/universe`);
       setStocks(r.data);
     } catch (e) {}
     setLoading(false);
-  }, []);
+  }, [apiBase]);
 
   useEffect(() => {
     fetchUniverse();
@@ -53,9 +54,9 @@ export default function Universe() {
     <div style={{ padding: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
         <div>
-          <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em' }}>UNIVERSE SCANNER</h1>
+          <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em' }}>WATCHLIST</h1>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-            {stocks.length} stocks ranked &nbsp;•&nbsp; 4-factor composite scoring &nbsp;•&nbsp; Updated every 10 minutes
+            {stocks.length} names ranked &nbsp;•&nbsp; 4-factor composite scoring &nbsp;•&nbsp; Updated every 10 minutes
           </div>
         </div>
         <button

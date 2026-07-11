@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || (typeof window !== 'undefined' ? window.location.origin : '');
-const WS_URL = BACKEND_URL.replace(/^https/, 'wss').replace(/^http/, 'ws') + '/ws';
+import { useAccount } from '../context/AccountContext';
 
 export function useWebSocket() {
+  const { wsUrl } = useAccount();
   const wsRef = useRef(null);
   const timerRef = useRef(null);
   const [connected, setConnected] = useState(false);
   const [lastEvent, setLastEvent] = useState(null);
 
   const connect = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) return;
+    if (!wsUrl) return;
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.close();
+    }
     try {
-      wsRef.current = new WebSocket(WS_URL);
+      wsRef.current = new WebSocket(wsUrl);
 
       wsRef.current.onopen = () => setConnected(true);
 
@@ -34,15 +36,17 @@ export function useWebSocket() {
     } catch (e) {
       timerRef.current = setTimeout(connect, 5000);
     }
-  }, []);
+  }, [wsUrl]);
 
   useEffect(() => {
+    setLastEvent(null);
+    setConnected(false);
     connect();
     return () => {
       clearTimeout(timerRef.current);
       wsRef.current?.close();
     };
-  }, [connect]);
+  }, [connect, wsUrl]);
 
   return { connected, lastEvent };
 }

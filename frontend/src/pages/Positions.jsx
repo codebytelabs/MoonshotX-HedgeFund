@@ -3,7 +3,9 @@ import axios from 'axios';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { TrendingUp, TrendingDown, RefreshCw, Target, Shield } from 'lucide-react';
 
-const API = (process.env.REACT_APP_BACKEND_URL || '') + '/api';
+import { useAccount } from '../context/AccountContext';
+
+const n = v => (v != null && v !== '' ? Number(v) : null);
 
 function fmt(v, decimals = 2) {
   return v != null && v !== 0 ? `$${Number(v).toFixed(decimals)}` : '—';
@@ -137,6 +139,7 @@ function PositionCard({ pos }) {
 }
 
 export default function Positions() {
+  const { apiBase } = useAccount();
   const { lastEvent } = useWebSocket();
   const [positions, setPositions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -146,14 +149,14 @@ export default function Positions() {
     setLoading(true);
     try {
       const [posR, accR] = await Promise.all([
-        axios.get(`${API}/positions`),
-        axios.get(`${API}/account`),
+        axios.get(`${apiBase}/positions`),
+        axios.get(`${apiBase}/account`),
       ]);
       setPositions(posR.data);
       setAccount(accR.data);
     } catch (e) {}
     setLoading(false);
-  }, []);
+  }, [apiBase]);
 
   useEffect(() => {
     fetchPositions();
@@ -174,10 +177,10 @@ export default function Positions() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
         <div>
           <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em' }}>
-            OPEN POSITIONS
+            HOLDINGS
           </h1>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-            {positions.length} active position{positions.length !== 1 ? 's' : ''} &nbsp;•&nbsp; Paper trading account
+            {positions.length} active holding{positions.length !== 1 ? 's' : ''} &nbsp;•&nbsp; Paper fund account
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -215,7 +218,7 @@ export default function Positions() {
         <div style={{ padding: '40px 0', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>LOADING...</div>
       ) : positions.length === 0 ? (
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', padding: '40px 0', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
-          NO OPEN POSITIONS — SYSTEM WAITING FOR ENTRY SIGNALS
+          NO HOLDINGS — AWAITING ALLOCATION
         </div>
       ) : (
         positions.map(pos => <PositionCard key={pos.ticker} pos={pos} />)

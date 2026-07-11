@@ -108,3 +108,6 @@ yfinance==1.2.0
 zipp==3.23.0
 zope.interface==8.2
 moomoo-api
+PyPortfolioOpt
+quantstats
+edgartools

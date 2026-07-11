@@ -4,7 +4,7 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine
 } from 'recharts';
 
-const API = (process.env.REACT_APP_BACKEND_URL || '') + '/api';
+import { useAccount } from '../context/AccountContext';
 
 /* ── Mini stat card ─────────────────────────────────────────────── */
 function Stat({ label, value, sub, color = 'var(--text-primary)', size = 22, testId }) {
@@ -105,17 +105,18 @@ const ChartTip = ({ contentStyle = {}, formatter }) => (
 );
 
 export default function Performance() {
+  const { apiBase, account } = useAccount();
   const [perf, setPerf] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const fetchPerf = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await axios.get(`${API}/performance`);
+      const r = await axios.get(`${apiBase}/performance`);
       setPerf(r.data);
     } catch (e) {}
     setLoading(false);
-  }, []);
+  }, [apiBase]);
 
   useEffect(() => {
     fetchPerf();
@@ -138,7 +139,7 @@ export default function Performance() {
         <div>
           <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em', margin: 0 }}>PERFORMANCE</h1>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-            Full bot lifecycle analytics — paper trading account
+            {account.label} ({account.subtitle}) — fund performance analytics
           </div>
         </div>
         <button onClick={fetchPerf} style={{ background: 'transparent', border: '1px solid var(--border)', color: 'var(--text-muted)', padding: '5px 12px', cursor: 'pointer', fontFamily: 'JetBrains Mono', fontSize: 10 }}>
@@ -150,7 +151,7 @@ export default function Performance() {
         <div style={{ color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>LOADING...</div>
       ) : !perf || perf.total_trades === 0 ? (
         <div style={{ textAlign: 'center', padding: 60, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
-          NO TRADE HISTORY YET — START TRADING TO SEE PERFORMANCE METRICS
+          NO TRADE HISTORY YET — FUND ACTIVITY WILL APPEAR HERE
         </div>
       ) : (
         <>
