@@ -80,16 +80,19 @@ def _hrp(returns_df: pd.DataFrame, tickers: list[str]) -> dict[str, float] | Non
 def allocate(
     shortlist: list[dict],
     returns_df: Optional[pd.DataFrame] = None,
+    *,
+    max_name: float = MAX_NAME_PCT,
+    sleeve_budget: float = 1.0,
 ) -> dict[str, float]:
     """
     Allocate weights across shortlist.
 
     Prefer PyPortfolioOpt HRP when returns_df is provided and package is installed;
-    otherwise equal-risk inverse-vol. Caps each name at MAX_NAME_PCT.
+    otherwise equal-risk inverse-vol. Caps each name at max_name.
     Without returns_df, scales invested weights by 0.5 (quarter-Kelly style).
-    Weights sum to <= 1; CASH holds the remainder.
+    Then scales invested portion by sleeve_budget. CASH = remainder of 1.0.
     """
-    if not shortlist:
+    if not shortlist or sleeve_budget <= 0:
         return {"CASH": 1.0}
 
     tickers = [c["ticker"] for c in shortlist if c.get("ticker")]
@@ -100,4 +103,49 @@ def allocate(
     if weights is None:
         weights = _inverse_vol(shortlist, returns_df)
 
-    return _cap_and_cash(weights)
+    invested = {k: float(v) for k, v in weights.items() if k != "CASH" and float(v) > 0}
+    total = sum(invested.values()) or 1.0
+    invested = {k: (v / total) * float(sleeve_budget) for k, v in invested.items()}
+    return _cap_and_cash(invested, max_name=max_name)
+
+
+def allocate_multi_sleeve(
+    sleeve_shortlists: dict[str, list[dict]],
+    sleeve_budgets: dict[str, float],
+    sleeve_max_name: dict[str, float],
+    returns_df: Optional[pd.DataFrame] = None,
+) -> tuple[dict[str, float], dict[str, dict]]:
+    """Allocate each sleeve independently, merge. Same ticker keeps max weight across sleeves.
+
+    Returns (flat_weights_with_cash, per_sleeve_detail).
+    """
+    merged: dict[str, float] = {}
+    detail: dict[str, dict] = {}
+    for sid, shortlist in sleeve_shortlists.items():
+        budget = float(sleeve_budgets.get(sid) or 0.0)
+        max_name = float(sleeve_max_name.get(sid) or MAX_NAME_PCT)
+        w = allocate(shortlist, returns_df, max_name=max_name, sleeve_budget=budget)
+        sleeve_w = {k: v for k, v in w.items() if k != "CASH"}
+        detail[sid] = {
+            "budget": budget,
+            "weights": sleeve_w,
+            "names": list(sleeve_w.keys()),
+            "invested": round(sum(sleeve_w.values()), 6),
+        }
+        for t, wt in sleeve_w.items():
+            # Prefer higher conviction sleeve weight if ticker in multiple sleeves
+            merged[t] = max(merged.get(t, 0.0), wt)
+
+    # Global soft cap at 12% (core names)
+    global_cap = 0.12
+    for t in list(merged):
+        if merged[t] > global_cap:
+            merged[t] = global_cap
+    invested = sum(merged.values())
+    if invested > 0.98:
+        scale = 0.98 / invested
+        merged = {k: v * scale for k, v in merged.items()}
+        invested = sum(merged.values())
+    out = {k: round(v, 6) for k, v in merged.items() if v > 1e-8}
+    out["CASH"] = round(max(0.0, 1.0 - invested), 6)
+    return out, detail

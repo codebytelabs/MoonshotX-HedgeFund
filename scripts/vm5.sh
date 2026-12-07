@@ -169,9 +169,14 @@ write("/tmp/moonshotx_env_account2", {
     "CORS_ORIGINS": cors,
     "FUND_MODE": "true",
     "DISABLE_INTRADAY": "true",
+    "FUND_AUTONOMY": "true",
+    "REBALANCE_APPROVAL_REQUIRED": "false",
     "ENABLE_SWING_BOOK": "true",
     "SWING_MAX_PORTFOLIO_PCT": "0.95",
     "SWING_REBALANCE_DAYS": "7",
+    "FUND_REBALANCE_DAYS": "30",
+    "FUND_DRIFT_BAND": "0.25",
+    "DISCOVERY_ENABLED": "false",
 })
 write("/tmp/moonshotx_env_account3", {
     "MONGO_URL": "mongodb://127.0.0.1:27017",
@@ -185,9 +190,14 @@ write("/tmp/moonshotx_env_account3", {
     "CORS_ORIGINS": cors,
     "FUND_MODE": "true",
     "DISABLE_INTRADAY": "true",
+    "FUND_AUTONOMY": "true",
+    "REBALANCE_APPROVAL_REQUIRED": "false",
     "ENABLE_SWING_BOOK": "true",
     "SWING_MAX_PORTFOLIO_PCT": "0.95",
     "SWING_REBALANCE_DAYS": "7",
+    "FUND_REBALANCE_DAYS": "30",
+    "FUND_DRIFT_BAND": "0.25",
+    "DISCOVERY_ENABLED": "false",
 })
 print("Wrote /tmp/moonshotx_env_account2 and account3")
 PY

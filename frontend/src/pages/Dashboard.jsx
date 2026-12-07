@@ -3,31 +3,21 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { useWebSocket } from '../hooks/useWebSocket';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Brush, Line, ComposedChart
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Line, ComposedChart,
 } from 'recharts';
-import { Play, Square, TrendingUp, TrendingDown, Sunrise } from 'lucide-react';
-import { LOCAL_TZ_ABBR, ET_TZ_ABBR, nowET, nowLocal, formatLocalDateTime } from '../utils/time';
+import { Play, Square, RefreshCw, Check, FileText, PieChart } from 'lucide-react';
+import { LOCAL_TZ_ABBR, ET_TZ_ABBR, nowET, nowLocal } from '../utils/time';
 import { useAccount } from '../context/AccountContext';
-import MorningBriefModal from '../components/MorningBriefModal';
 
-const n = v => (v != null && v !== '' ? Number(v) : null);
+const n = (v) => (v != null && v !== '' ? Number(v) : null);
 
 function StatCard({ label, value, sub, color = 'var(--text-primary)', testId }) {
   return (
-    <div
-      data-testid={testId}
-      style={{
-        background: 'var(--surface)',
-        border: '1px solid var(--border)',
-        padding: '16px 20px',
-      }}
-    >
+    <div data-testid={testId} style={{ background: 'var(--surface)', border: '1px solid var(--border)', padding: '16px 20px' }}>
       <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.15em', marginBottom: 8 }}>
         {label}
       </div>
-      <div style={{ fontSize: 24, fontFamily: 'JetBrains Mono', fontWeight: 300, color, marginBottom: 2 }}>
-        {value}
-      </div>
+      <div style={{ fontSize: 22, fontFamily: 'JetBrains Mono', fontWeight: 300, color, marginBottom: 2 }}>{value}</div>
       {sub && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{sub}</div>}
     </div>
   );
@@ -36,23 +26,26 @@ function StatCard({ label, value, sub, color = 'var(--text-primary)', testId }) 
 function RegimeBadge({ regime }) {
   const labels = {
     bull: 'BULL', neutral: 'NEUTRAL', fear: 'FEAR',
-    choppy: 'CHOPPY', bear_mode: 'BEAR MODE', extreme_fear: 'EXTREME FEAR',
+    choppy: 'CHOPPY', bear_mode: 'BEAR', extreme_fear: 'X-FEAR',
   };
   return (
-    <span
-      className={`regime-${regime}`}
-      style={{
-        fontFamily: 'JetBrains Mono', fontSize: 11, fontWeight: 700,
-        letterSpacing: '0.12em', padding: '3px 8px', border: '1px solid',
-        display: 'inline-block',
-      }}
-    >
+    <span className={`regime-${regime}`} style={{
+      fontFamily: 'JetBrains Mono', fontSize: 11, fontWeight: 700,
+      letterSpacing: '0.12em', padding: '3px 8px', border: '1px solid', display: 'inline-block',
+    }}>
       {labels[regime] || regime?.toUpperCase()}
     </span>
   );
 }
 
-const TIMEFRAMES = ['5m', '1H', '6H', '1D', '1W'];
+const TIMEFRAMES = ['1D', '1W', '1M'];
+
+function pctWeight(w) {
+  if (w == null) return '—';
+  const x = Number(w);
+  if (Number.isNaN(x)) return '—';
+  return `${(Math.abs(x) <= 1 ? x * 100 : x).toFixed(1)}%`;
+}
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -63,95 +56,78 @@ export default function Dashboard() {
   const [regime, setRegime] = useState(null);
   const [status, setStatus] = useState({ is_running: false, is_halted: false, loop_count: 0 });
   const [perf, setPerf] = useState(null);
-  const [agentLogs, setAgentLogs] = useState([]);
+  const [fundStatus, setFundStatus] = useState(null);
+  const [pipeline, setPipeline] = useState(null);
+  const [allocation, setAllocation] = useState(null);
+  const [theses, setTheses] = useState([]);
   const [starting, setStarting] = useState(false);
-  const [recentActivity, setRecentActivity] = useState([]);
-  const [navTimeframe, setNavTimeframe] = useState('1D');
+  const [runningPipe, setRunningPipe] = useState(false);
+  const [pipeMsg, setPipeMsg] = useState('');
+  const [navTimeframe, setNavTimeframe] = useState('1W');
   const [navData, setNavData] = useState([]);
   const [countdown, setCountdown] = useState('');
   const [clocks, setClocks] = useState({ et: '', local: '' });
-  const [showBriefModal, setShowBriefModal] = useState(false);
-  const [showSpy, setShowSpy] = useState(false);
+  const [showSpy, setShowSpy] = useState(true);
   const [showQqq, setShowQqq] = useState(false);
-  const [fundMode, setFundMode] = useState(false);
 
   const fetchNav = useCallback(async (tf) => {
     try {
       const r = await axios.get(`${apiBase}/nav?timeframe=${tf}`);
       const rawPts = r.data.data || [];
-
-      // ── Find shared anchor point ──────────────────────────────────────────
-      // We need ONE point in time where portfolio, SPY and QQQ all have valid
-      // data. All three curves will be pinned to start at the SAME dollar value
-      // at that anchor — giving a true apples-to-apples comparison.
       let anchorIdx = -1;
       let anchorVal = null;
       let anchorSpy = null;
       let anchorQqq = null;
-
       for (let i = 0; i < rawPts.length; i++) {
         const d = rawPts[i];
         if (anchorVal === null && d.value > 0) anchorVal = d.value;
-        if (anchorSpy === null && d.spy  != null && d.spy  > 0) anchorSpy = d.spy;
-        if (anchorQqq === null && d.qqq  != null && d.qqq  > 0) anchorQqq = d.qqq;
-        // All three found at same or prior points — anchor is the latest of the three
+        if (anchorSpy === null && d.spy != null && d.spy > 0) anchorSpy = d.spy;
+        if (anchorQqq === null && d.qqq != null && d.qqq > 0) anchorQqq = d.qqq;
         if (anchorVal !== null && anchorSpy !== null && anchorQqq !== null) {
           anchorIdx = i;
           break;
         }
       }
-
-      // If no index data at all, anchorSpy/Qqq stay null → benchmark hidden
-      const pts = rawPts.map((d, i) => {
-        // Only show benchmark lines from the anchor point onwards (no fake
-        // extrapolation before we have real index data).
-        const spy_norm = (i >= anchorIdx && anchorIdx >= 0 && d.spy != null && anchorSpy && anchorVal)
-          ? (d.spy / anchorSpy) * anchorVal
-          : null;
-        const qqq_norm = (i >= anchorIdx && anchorIdx >= 0 && d.qqq != null && anchorQqq && anchorVal)
-          ? (d.qqq / anchorQqq) * anchorVal
-          : null;
-
-        return {
-          ts: d.ts,
-          value: d.value,
-          spy_norm,
-          qqq_norm,
-          label: ['5m', '1H'].includes(tf)
-            ? new Date(d.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            : new Date(d.ts).toLocaleDateString([], { month: 'short', day: 'numeric' }),
-        };
-      });
-      setNavData(pts);
-    } catch (e) { console.error('fetchNav error', e); }
+      setNavData(rawPts.map((d, i) => ({
+        ts: d.ts,
+        value: d.value,
+        spy_norm: (i >= anchorIdx && anchorIdx >= 0 && d.spy != null && anchorSpy && anchorVal)
+          ? (d.spy / anchorSpy) * anchorVal : null,
+        qqq_norm: (i >= anchorIdx && anchorIdx >= 0 && d.qqq != null && anchorQqq && anchorVal)
+          ? (d.qqq / anchorQqq) * anchorVal : null,
+        label: new Date(d.ts).toLocaleDateString([], { month: 'short', day: 'numeric' }),
+      })));
+    } catch (e) { /* ignore */ }
   }, [apiBase]);
-
 
   const fetchData = useCallback(async () => {
     try {
-      const [accR, posR, regR, statusR, logsR, perfR, fundR] = await Promise.all([
+      const [accR, posR, regR, statusR, perfR, fundR, pipeR, allocR, thesisR] = await Promise.all([
         axios.get(`${apiBase}/account`),
         axios.get(`${apiBase}/positions`),
         axios.get(`${apiBase}/regime`),
         axios.get(`${apiBase}/system/status`),
-        axios.get(`${apiBase}/agent-logs?limit=50`),
         axios.get(`${apiBase}/performance`),
         axios.get(`${apiBase}/fund/status`).catch(() => null),
+        axios.get(`${apiBase}/fund/pipeline/latest`).catch(() => null),
+        axios.get(`${apiBase}/fund/allocation`).catch(() => null),
+        axios.get(`${apiBase}/fund/theses`).catch(() => null),
       ]);
       setAccount(accR.data);
-      setPositions(posR.data);
+      setPositions(posR.data || []);
       setRegime(regR.data);
       setStatus(statusR.data);
-      setAgentLogs(logsR.data);
       setPerf(perfR.data);
-      const fm = fundR?.data?.fund_mode ?? fundR?.data?.mode === 'fund';
-      setFundMode(Boolean(fm));
-    } catch (e) {}
+      setFundStatus(fundR?.data || null);
+      setPipeline(pipeR?.data || null);
+      setAllocation(allocR?.data || null);
+      setTheses(thesisR?.data?.theses || thesisR?.data?.candidates || []);
+    } catch (e) { /* ignore */ }
   }, [apiBase]);
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 15000);
+    const interval = setInterval(fetchData, 20000);
     return () => clearInterval(interval);
   }, [fetchData]);
 
@@ -172,7 +148,7 @@ export default function Dashboard() {
       const h = Math.floor(diff / 3600000);
       const m = Math.floor((diff % 3600000) / 60000);
       const s = Math.floor((diff % 60000) / 1000);
-      setCountdown(`${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`);
+      setCountdown(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`);
     };
     tick();
     const interval = setInterval(tick, 1000);
@@ -182,473 +158,465 @@ export default function Dashboard() {
   useEffect(() => {
     if (!lastEvent) return;
     if (lastEvent.type === 'system_status') {
-      setStatus(prev => ({ ...prev, is_running: lastEvent.is_running, is_halted: lastEvent.is_halted }));
+      setStatus((prev) => ({ ...prev, is_running: lastEvent.is_running, is_halted: lastEvent.is_halted }));
     }
-    if (lastEvent.type === 'loop_tick') {
-      setStatus(prev => ({ ...prev, loop_count: lastEvent.loop_count }));
-      if (lastEvent.regime_data) setRegime(lastEvent.regime_data);
-    }
-    if (lastEvent.type === 'trade_executed' || lastEvent.type === 'pipeline_complete' || lastEvent.type === 'pipeline_start') {
-      setRecentActivity(prev => [{ ...lastEvent, id: Date.now() }, ...prev.slice(0, 9)]);
+    if (lastEvent.type === 'fund_pipeline_complete' || lastEvent.type === 'loop_tick') {
+      fetchData();
     }
     if (lastEvent.type === 'position_update') {
       setPositions(lastEvent.positions || []);
     }
-  }, [lastEvent]);
+  }, [lastEvent, fetchData]);
 
   const toggleSystem = async () => {
     setStarting(true);
     try {
-      if (status.is_running) {
-        await axios.post(`${apiBase}/system/stop`);
-      } else {
+      if (status.is_running) await axios.post(`${apiBase}/system/stop`);
+      else {
         if (status.is_halted) await axios.post(`${apiBase}/system/reset`);
         await axios.post(`${apiBase}/system/start`);
       }
       await fetchData();
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
     setStarting(false);
   };
 
-  const dailyPnl = account ? account.daily_pnl : 0;
+  const runPipeline = async () => {
+    setRunningPipe(true);
+    setPipeMsg('');
+    try {
+      const r = await axios.post(`${apiBase}/fund/pipeline/run`, { execute: true });
+      const ex = r.data.execution;
+      const n = ex?.orders_executed;
+      setPipeMsg(
+        `Run ${r.data.run_id?.slice(0, 8)} — ${r.data.shortlist?.length || 0} shortlist` +
+        (ex ? ` · exec ${ex.status}${n != null ? ` (${n} orders)` : ''}` : ''),
+      );
+      await fetchData();
+    } catch (e) {
+      setPipeMsg(e?.response?.data?.detail || e.message || 'Pipeline failed');
+    }
+    setRunningPipe(false);
+  };
+
   const portfolioValue = account ? account.portfolio_value : 0;
-  const isPositive = dailyPnl >= 0;
+  const totalGain = perf?.total_gain ?? (portfolioValue ? portfolioValue - (perf?.initial_deposit || 5000) : 0);
+  const roi = perf?.roi ?? perf?.overall?.roi;
+  const maxDd = perf?.max_drawdown ?? perf?.overall?.max_drawdown;
+  const run = pipeline?.run || null;
+  const allocDoc = allocation?.allocation || allocation || {};
+  const rawWeights = allocDoc.weights || run?.allocation || {};
+  const sleeveDetail = allocDoc.sleeves || run?.sleeves || {};
+  const sleeveBudgets = allocDoc.sleeve_budgets || run?.sleeve_budgets || fundStatus?.sleeve_budgets_neutral || {};
+  const tickerSleeve = {};
+  Object.entries(sleeveDetail).forEach(([sid, d]) => {
+    (d?.names || Object.keys(d?.weights || {})).forEach((t) => {
+      if (!tickerSleeve[t]) tickerSleeve[t] = sid;
+    });
+  });
+  const sleeveLabel = { core: 'CORE', value: 'VALUE', disrupt: 'DISRUPT', discovery: 'DARKHORSE' };
+  const weightRows = Object.entries(rawWeights)
+    .filter(([k]) => k !== 'CASH')
+    .map(([ticker, weight]) => ({
+      ticker,
+      weight,
+      sleeve: tickerSleeve[ticker] || 'core',
+    }))
+    .sort((a, b) => Number(b.weight) - Number(a.weight));
+  const cashW = rawWeights.CASH ?? Math.max(0, 1 - weightRows.reduce((s, r) => s + Number(r.weight || 0), 0));
+  const allocStatus = allocDoc.status || run?.status || 'none';
+  const shortlist = Array.isArray(run?.shortlist)
+    ? run.shortlist.map((x) => (typeof x === 'string' ? { ticker: x } : x))
+    : (pipeline?.shortlist || []);
+  const thesisPreview = (theses.length ? theses : shortlist).slice(0, 8);
 
   return (
     <div style={{ padding: 24 }} className="w-full">
-      {/* Header row */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-5 gap-4">
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 10 }}>
-            FUND OVERVIEW
-            {fundMode && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+            <h1 style={{ fontFamily: 'JetBrains Mono', fontSize: 20, fontWeight: 700, letterSpacing: '0.08em', margin: 0 }}>
+              FUND OVERVIEW
+            </h1>
+            <span style={{
+              fontSize: 9, fontFamily: 'JetBrains Mono', letterSpacing: '0.12em',
+              padding: '3px 8px', border: '1px solid var(--primary)', color: 'var(--primary)',
+            }}>
+              {fundStatus?.fund_mode ? 'FUND MODE' : 'LEGACY'}
+            </span>
+            {fundStatus?.fund_autonomy && (
               <span style={{
-                fontFamily: 'JetBrains Mono', fontSize: 9, fontWeight: 700, letterSpacing: '0.12em',
-                padding: '3px 8px', border: '1px solid var(--border-active)', color: 'var(--primary)',
+                fontSize: 9, fontFamily: 'JetBrains Mono', letterSpacing: '0.12em',
+                padding: '3px 8px', border: '1px solid var(--success)', color: 'var(--success)',
               }}>
-                FUND MODE
+                AUTONOMOUS
               </span>
             )}
-          </h1>
-          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span>{account?.is_market_open ? '🟢 Market Open' : '🔴 Market Closed'}</span>
-            <span style={{ color: 'rgba(255,255,255,0.12)' }}>│</span>
-            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 10 }}>
-              {account?.is_market_open ? 'Closes in ' : 'Opens in '}
-              <span style={{ color: account?.is_market_open ? 'var(--danger)' : 'var(--success)', letterSpacing: '0.05em' }}>
-                {countdown || '—'}
+            {fundStatus?.disable_intraday && (
+              <span style={{
+                fontSize: 9, fontFamily: 'JetBrains Mono', letterSpacing: '0.1em',
+                padding: '3px 8px', border: '1px solid var(--border)', color: 'var(--text-muted)',
+              }}>
+                INTRADAY OFF
               </span>
-            </span>
-            <span style={{ color: 'rgba(255,255,255,0.12)' }}>│</span>
-            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 10 }}>
-              <span style={{ color: 'rgba(255,255,255,0.4)' }}>NY </span>
-              <span style={{ color: 'var(--text-primary)' }}>{clocks.et}</span>
-              <span style={{ color: 'rgba(255,255,255,0.4)' }}> {ET_TZ_ABBR}</span>
-            </span>
-            <span style={{ color: 'rgba(255,255,255,0.12)' }}>│</span>
-            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 10 }}>
-              <span style={{ color: 'rgba(255,255,255,0.4)' }}>Local </span>
-              <span style={{ color: 'var(--text-primary)' }}>{clocks.local}</span>
-              <span style={{ color: 'rgba(255,255,255,0.4)' }}> {LOCAL_TZ_ABBR}</span>
-            </span>
-            <span style={{ color: 'rgba(255,255,255,0.12)' }}>│</span>
-            <span>Paper Fund</span>
+            )}
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono' }}>
+            Research daily → rebalance monthly &nbsp;·&nbsp;
+            Research → Score → Multi-sleeve allocate → Execute &nbsp;·&nbsp;
+            Market {account?.is_market_open ? 'OPEN' : 'CLOSED'}
+            {countdown ? ` · ${countdown}` : ''} &nbsp;·&nbsp;
+            ET {clocks.et} ({ET_TZ_ABBR}) · Local {clocks.local} ({LOCAL_TZ_ABBR})
+            {connected ? ' · LIVE' : ' · OFFLINE'}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
-            onClick={() => setShowBriefModal(true)}
+            type="button"
+            onClick={runPipeline}
+            disabled={runningPipe}
             style={{
-              background: 'transparent',
-              border: '1px solid var(--border-active)',
-              color: 'var(--primary)',
-              padding: '8px 16px',
-              fontFamily: 'JetBrains Mono',
-              fontSize: 11,
-              fontWeight: 700,
-              letterSpacing: '0.12em',
-              cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: 6,
+              background: 'rgba(0,229,255,0.1)', border: '1px solid var(--border-active)',
+              color: 'var(--primary)', padding: '8px 14px', cursor: 'pointer',
+              fontFamily: 'JetBrains Mono', fontSize: 11, fontWeight: 700, letterSpacing: '0.08em',
+              display: 'flex', alignItems: 'center', gap: 6, opacity: runningPipe ? 0.6 : 1,
             }}
           >
-            <Sunrise size={12} /> MORNING BRIEF
+            <RefreshCw size={12} className={runningPipe ? 'agent-running' : ''} />
+            {runningPipe ? 'RUNNING…' : 'RUN PIPELINE'}
           </button>
           <button
-            data-testid="system-toggle-btn"
-            onClick={toggleSystem}
-            disabled={starting || status.is_halted}
+            type="button"
+            onClick={() => navigate('/allocation')}
             style={{
-              background: status.is_running ? 'transparent' : 'rgba(0,229,255,0.1)',
-              border: `1px solid ${status.is_running ? 'rgba(255,59,48,0.5)' : 'var(--border-active)'}`,
-              color: status.is_running ? '#FF3B30' : 'var(--primary)',
-              padding: '8px 20px',
-              fontFamily: 'JetBrains Mono',
-              fontSize: 11,
-              fontWeight: 700,
-              letterSpacing: '0.12em',
-              cursor: starting || status.is_halted ? 'not-allowed' : 'pointer',
+              background: 'transparent', border: '1px solid var(--border)', color: 'var(--text-secondary)',
+              padding: '8px 14px', cursor: 'pointer', fontFamily: 'JetBrains Mono', fontSize: 11,
               display: 'flex', alignItems: 'center', gap: 6,
-              opacity: starting ? 0.6 : 1,
             }}
           >
-            {status.is_running ? <><Square size={12} /> PAUSE</> : <><Play size={12} /> RESUME</>}
+            <PieChart size={12} /> ALLOCATION
+          </button>
+          <button
+            type="button"
+            onClick={toggleSystem}
+            disabled={starting}
+            style={{
+              background: status.is_running ? 'rgba(255,59,48,0.08)' : 'rgba(0,255,135,0.08)',
+              border: `1px solid ${status.is_running ? 'rgba(255,59,48,0.4)' : 'rgba(0,255,135,0.4)'}`,
+              color: status.is_running ? '#FF3B30' : 'var(--success)',
+              padding: '8px 14px', cursor: 'pointer', fontFamily: 'JetBrains Mono', fontSize: 11,
+              display: 'flex', alignItems: 'center', gap: 6,
+            }}
+          >
+            {status.is_running ? <Square size={12} /> : <Play size={12} />}
+            {status.is_running ? 'PAUSE ENGINE' : 'START ENGINE'}
           </button>
         </div>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5">
+      {pipeMsg && (
+        <div style={{
+          marginBottom: 16, padding: '10px 14px', border: '1px solid var(--border)',
+          background: 'var(--surface)', fontFamily: 'JetBrains Mono', fontSize: 11, color: 'var(--text-secondary)',
+        }}>
+          {pipeMsg}
+        </div>
+      )}
+
+      {/* KPI row — fund metrics, not day-trade WR */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">
         <StatCard
-          testId="portfolio-value-stat"
-          label="PORTFOLIO VALUE"
-          value={portfolioValue ? `$${portfolioValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
-          sub="Paper account"
-          color="var(--text-primary)"
+          label="AUM"
+          value={portfolioValue ? `$${n(portfolioValue)?.toLocaleString(undefined, { maximumFractionDigits: 0 })}` : '—'}
+          sub="Paper fund book"
         />
         <StatCard
-          testId="total-pnl-stat"
           label="TOTAL P&L"
-          value={perf && perf.total_gain !== undefined ? `${perf.total_gain >= 0 ? '+' : ''}$${perf.total_gain.toFixed(2)}` : '—'}
-          sub={perf ? `${perf.roi >= 0 ? '+' : ''}${perf.roi.toFixed(2)}% all-time` : ''}
-          color={perf && perf.total_gain >= 0 ? 'var(--success)' : 'var(--danger)'}
+          value={`${totalGain >= 0 ? '+' : ''}$${n(totalGain)?.toFixed(0) ?? '—'}`}
+          sub={roi != null ? `${roi >= 0 ? '+' : ''}${Number(roi).toFixed(2)}% ROI` : 'vs deposit'}
+          color={totalGain >= 0 ? 'var(--success)' : '#FF3B30'}
         />
         <StatCard
-          testId="daily-pnl-stat"
-          label="DAILY P&L"
-          value={perf && perf.daily ? `${perf.daily.total_pnl >= 0 ? '+' : ''}$${perf.daily.total_pnl.toFixed(2)}` : '—'}
-          sub="Realized today"
-          color={perf && perf.daily && perf.daily.total_pnl >= 0 ? 'var(--success)' : 'var(--danger)'}
+          label="MAX DD"
+          value={maxDd != null ? `${Number(maxDd).toFixed(1)}%` : '—'}
+          sub="Risk rail"
+          color={maxDd != null && Number(maxDd) < -10 ? '#FF3B30' : 'var(--text-primary)'}
         />
         <StatCard
-          testId="open-positions-stat"
           label="HOLDINGS"
-          value={positions.length}
-          sub={`${regime ? `Max ${[5,4,3,0,0,0][['bull','neutral','fear','choppy','bear_mode','extreme_fear'].indexOf(regime.regime)] ?? 4}` : ''} in ${regime?.regime || 'neutral'}`}
-          color="var(--primary)"
+          value={String(positions.length)}
+          sub={allocStatus === 'pending' || allocStatus === 'pending_approval' ? 'Awaiting approve' : 'Core book'}
         />
         <StatCard
-          testId="win-rate-stat"
-          label="WIN RATE"
-          value={perf ? `${(perf.win_rate * 100).toFixed(1)}%` : '—'}
-          sub={perf ? `${perf.total_trades} trades` : ''}
-          color={perf && perf.win_rate >= 0.5 ? 'var(--success)' : 'var(--danger)'}
+          label="ALLOCATION"
+          value={String(allocStatus).replace('_', ' ').toUpperCase()}
+          sub={`${weightRows.length} names · cash ${pctWeight(cashW)}`}
+          color={allocStatus === 'approved' ? 'var(--success)' : 'var(--primary)'}
         />
         <StatCard
-          testId="drawdown-stat"
-          label="MAX DRAWDOWN"
-          value={perf ? `${perf.max_drawdown.toFixed(1)}%` : '—'}
-          sub={perf && Math.abs(perf.max_drawdown) <= 12 ? 'Target ok' : ''}
-          color={perf && Math.abs(perf.max_drawdown) <= 12 ? 'var(--success)' : 'var(--danger)'}
-        />
-        <StatCard
-          testId="system-loops-stat"
-          label="LOOP COUNT"
-          value={status.loop_count}
-          sub={status.is_running ? 'Active — 60s' : 'System idle'}
-          color={status.is_running ? 'var(--success)' : 'var(--text-muted)'}
+          label="SHORTLIST"
+          value={String(shortlist.length || thesisPreview.length)}
+          sub={run?.run_id ? `run ${String(run.run_id).slice(0, 8)}` : 'No pipeline yet'}
         />
       </div>
 
-      {/* NAV Chart + Regime row */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4 mb-4">
-        {/* NAV Chart */}
-        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', padding: '16px 20px 8px' }} className="overflow-hidden w-full">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-            <div>
-              <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.15em' }}>PORTFOLIO NAV</div>
-              {navData.length >= 2 && (() => {
-                const first = perf?.initial_deposit || navData[0].value;
-                const last = portfolioValue || navData[navData.length - 1].value;
-                const diff = last - first;
-                const pct = first > 0 ? (diff / first) * 100 : 0;
-                const color = diff >= 0 ? 'var(--success)' : 'var(--danger)';
+      {/* NAV + Regime */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
+        <div className="lg:col-span-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)', padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ fontFamily: 'JetBrains Mono', fontSize: 11, letterSpacing: '0.12em', color: 'var(--text-muted)' }}>
+              FUND NAV vs BENCHMARK
+            </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              {TIMEFRAMES.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setNavTimeframe(tf)}
+                  style={{
+                    background: navTimeframe === tf ? 'rgba(0,229,255,0.12)' : 'transparent',
+                    border: `1px solid ${navTimeframe === tf ? 'var(--primary)' : 'var(--border)'}`,
+                    color: navTimeframe === tf ? 'var(--primary)' : 'var(--text-muted)',
+                    padding: '2px 8px', fontSize: 10, fontFamily: 'JetBrains Mono', cursor: 'pointer',
+                  }}
+                >
+                  {tf}
+                </button>
+              ))}
+              <button type="button" onClick={() => setShowSpy((v) => !v)} style={{
+                background: 'transparent', border: '1px solid var(--border)', color: showSpy ? 'var(--primary)' : 'var(--text-muted)',
+                padding: '2px 6px', fontSize: 9, fontFamily: 'JetBrains Mono', cursor: 'pointer',
+              }}>SPY</button>
+              <button type="button" onClick={() => setShowQqq((v) => !v)} style={{
+                background: 'transparent', border: '1px solid var(--border)', color: showQqq ? 'var(--primary)' : 'var(--text-muted)',
+                padding: '2px 6px', fontSize: 9, fontFamily: 'JetBrains Mono', cursor: 'pointer',
+              }}>QQQ</button>
+            </div>
+          </div>
+          <div style={{ height: 220 }}>
+            {navData.length ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={navData}>
+                  <CartesianGrid stroke="rgba(255,255,255,0.04)" />
+                  <XAxis dataKey="label" tick={{ fill: '#666', fontSize: 10 }} />
+                  <YAxis domain={['auto', 'auto']} tick={{ fill: '#666', fontSize: 10 }} width={56} />
+                  <Tooltip contentStyle={{ background: '#111', border: '1px solid #333', fontSize: 11 }} />
+                  <Area type="monotone" dataKey="value" stroke="var(--primary)" fill="rgba(0,229,255,0.08)" strokeWidth={2} />
+                  {showSpy && <Line type="monotone" dataKey="spy_norm" stroke="#888" dot={false} strokeWidth={1} />}
+                  {showQqq && <Line type="monotone" dataKey="qqq_norm" stroke="#a78bfa" dot={false} strokeWidth={1} />}
+                </ComposedChart>
+              </ResponsiveContainer>
+            ) : (
+              <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
+                NO NAV HISTORY
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', padding: 16 }}>
+          <div style={{ fontFamily: 'JetBrains Mono', fontSize: 11, letterSpacing: '0.12em', color: 'var(--text-muted)', marginBottom: 14 }}>
+            MARKET REGIME
+          </div>
+          <div style={{ marginBottom: 16 }}>
+            <RegimeBadge regime={regime?.regime || status.regime || 'neutral'} />
+          </div>
+          <div style={{ display: 'grid', gap: 10, fontFamily: 'JetBrains Mono', fontSize: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-muted)' }}>VIX</span>
+              <span>{regime?.vix != null ? Number(regime.vix).toFixed(1) : '—'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-muted)' }}>FEAR/GREED</span>
+              <span>{regime?.fear_greed != null ? `${regime.fear_greed}/100` : '—'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-muted)' }}>BREADTH</span>
+              <span>{regime?.breadth != null ? `${(Number(regime.breadth) <= 1 ? Number(regime.breadth) * 100 : Number(regime.breadth)).toFixed(0)}%` : '—'}</span>
+            </div>
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4, color: 'var(--text-muted)', fontSize: 10, lineHeight: 1.5 }}>
+              Regime scales Disrupt/Discovery risk. Four sleeves: Core · Value · Disrupt · Darkhorse.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Sleeve budgets */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+        {['core', 'value', 'disrupt', 'discovery'].map((sid) => {
+          const d = sleeveDetail[sid] || {};
+          const bud = sleeveBudgets[sid] ?? fundStatus?.sleeves?.[sid]?.budget;
+          return (
+            <div key={sid} style={{ background: 'var(--surface)', border: '1px solid var(--border)', padding: '12px 14px' }}>
+              <div style={{ fontSize: 9, fontFamily: 'JetBrains Mono', letterSpacing: '0.12em', color: 'var(--text-muted)', marginBottom: 6 }}>
+                {sleeveLabel[sid] || sid.toUpperCase()}
+              </div>
+              <div style={{ fontFamily: 'JetBrains Mono', fontSize: 16, color: 'var(--primary)' }}>
+                {bud != null ? `${(Number(bud) * 100).toFixed(0)}%` : '—'}
+              </div>
+              <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+                {(d.names || []).length || 0} names · invested {d.invested != null ? `${(Number(d.invested) * 100).toFixed(0)}%` : '—'}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Proposed book + theses */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-5">
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+          <div style={{
+            padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex',
+            justifyContent: 'space-between', alignItems: 'center',
+          }}>
+            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, letterSpacing: '0.12em', color: 'var(--text-muted)' }}>
+              PROPOSED BOOK
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('/allocation')}
+              style={{
+                background: 'transparent', border: 'none', color: 'var(--primary)', cursor: 'pointer',
+                fontFamily: 'JetBrains Mono', fontSize: 10, display: 'flex', alignItems: 'center', gap: 4,
+              }}
+            >
+              <Check size={11} /> REBALANCE
+            </button>
+          </div>
+          {!weightRows.length ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
+              NO ALLOCATION — RUN PIPELINE
+            </div>
+          ) : (
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  {['TICKER', 'WEIGHT', 'SLEEVE'].map((h) => (
+                    <th key={h} style={{
+                      textAlign: 'left', padding: '10px 16px', fontSize: 10, fontFamily: 'JetBrains Mono',
+                      letterSpacing: '0.1em', color: 'var(--text-muted)', borderBottom: '1px solid var(--border)',
+                    }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {weightRows.map((row) => (
+                  <tr key={row.ticker} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                    <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono', fontWeight: 700 }}>{row.ticker}</td>
+                    <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono', color: 'var(--primary)' }}>{pctWeight(row.weight)}</td>
+                    <td style={{ padding: '12px 16px', fontSize: 11, color: 'var(--text-muted)' }}>
+                      {sleeveLabel[row.sleeve] || row.sleeve?.toUpperCase()}
+                    </td>
+                  </tr>
+                ))}
+                <tr>
+                  <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono', color: 'var(--text-muted)' }}>CASH</td>
+                  <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono' }}>{pctWeight(cashW)}</td>
+                  <td style={{ padding: '12px 16px', fontSize: 11, color: 'var(--text-muted)' }}>BUFFER</td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+          <div style={{
+            padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex',
+            justifyContent: 'space-between', alignItems: 'center',
+          }}>
+            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, letterSpacing: '0.12em', color: 'var(--text-muted)' }}>
+              ACTIVE THESES
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('/theses')}
+              style={{
+                background: 'transparent', border: 'none', color: 'var(--primary)', cursor: 'pointer',
+                fontFamily: 'JetBrains Mono', fontSize: 10, display: 'flex', alignItems: 'center', gap: 4,
+              }}
+            >
+              <FileText size={11} /> ALL THESES
+            </button>
+          </div>
+          {!thesisPreview.length ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
+              NO THESES — RUN PIPELINE
+            </div>
+          ) : (
+            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {thesisPreview.map((t, i) => {
+                const ticker = t.ticker || t.symbol || '—';
+                const thesis = t.thesis || t.one_liner || '—';
+                const comp = t.composite ?? t.composite_score;
                 return (
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 2 }}>
-                    <span style={{ fontFamily: 'JetBrains Mono', fontSize: 20, color: 'var(--text-primary)' }}>
-                      ${last?.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                    </span>
-                    <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color }}>
-                      {diff >= 0 ? '+' : ''}${diff.toFixed(2)} ({pct >= 0 ? '+' : ''}{pct.toFixed(3)}%)
-                    </span>
+                  <div key={`${ticker}-${i}`} style={{ border: '1px solid var(--border)', padding: '10px 12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <span style={{ fontFamily: 'JetBrains Mono', fontWeight: 700, fontSize: 13 }}>{ticker}</span>
+                      {comp != null && (
+                        <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: 'var(--primary)' }}>
+                          {Number(comp).toFixed(2)}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>{thesis}</div>
                   </div>
                 );
-              })()}
+              })}
             </div>
-            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', gap: 12 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, fontFamily: 'JetBrains Mono', color: showSpy ? '#ffffff' : 'var(--text-muted)', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={showSpy} onChange={e => setShowSpy(e.target.checked)} />
-                  <span style={{ display: 'inline-block', width: 16, borderTop: '2px dashed #ffffff', opacity: showSpy ? 1 : 0.3 }} />
-                  SPY
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, fontFamily: 'JetBrains Mono', color: showQqq ? '#FFD700' : 'var(--text-muted)', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={showQqq} onChange={e => setShowQqq(e.target.checked)} />
-                  <span style={{ display: 'inline-block', width: 16, borderTop: '2px dashed #FFD700', opacity: showQqq ? 1 : 0.3 }} />
-                  QQQ
-                </label>
-              </div>
-              <div style={{ display: 'flex', gap: 4 }}>
-              {TIMEFRAMES.map(tf => (
-                <button key={tf} onClick={() => setNavTimeframe(tf)} style={{
-                  padding: '3px 10px', fontSize: 10, fontFamily: 'JetBrains Mono',
-                  cursor: 'pointer', letterSpacing: '0.08em',
-                  background: navTimeframe === tf ? 'rgba(0,229,255,0.15)' : 'transparent',
-                  border: `1px solid ${navTimeframe === tf ? 'var(--border-active)' : 'var(--border)'}`,
-                  color: navTimeframe === tf ? 'var(--primary)' : 'var(--text-muted)',
-                }}>{tf}</button>
-              ))}
-              </div>
-            </div>
-          </div>
-          {navData.length >= 2 ? (
-            <ResponsiveContainer width="100%" height={260}>
-              <ComposedChart data={navData} margin={{ top: 8, right: 12, left: 8, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="navGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#00E5FF" stopOpacity={0.2} />
-                    <stop offset="95%" stopColor="#00E5FF" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontFamily: 'JetBrains Mono', fontSize: 9, fill: 'var(--text-muted)' }}
-                  interval="preserveStartEnd"
-                  axisLine={{ stroke: 'var(--border)' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  domain={['auto', 'auto']}
-                  tick={{ fontFamily: 'JetBrains Mono', fontSize: 9, fill: 'var(--text-muted)' }}
-                  tickFormatter={v => `$${(v / 1000).toFixed(1)}k`}
-                  axisLine={false}
-                  tickLine={false}
-                  width={52}
-                />
-                <Tooltip
-                  contentStyle={{ background: '#0D0D10', border: '1px solid var(--border)', fontFamily: 'JetBrains Mono', fontSize: 11, borderRadius: 0 }}
-                  formatter={(v, dataKey) => {
-                    const label = dataKey === 'value' ? 'Bot NAV'
-                               : dataKey === 'spy_norm' ? 'SPY (if held)'
-                               : dataKey === 'qqq_norm' ? 'QQQ (if held)'
-                               : dataKey;
-                    return [`$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, label];
-                  }}
-                  labelStyle={{ color: 'var(--text-muted)', fontSize: 10 }}
-                  cursor={{ stroke: 'rgba(0,229,255,0.3)', strokeWidth: 1 }}
-                />
-                {showSpy && <Line type="monotone" dataKey="spy_norm" stroke="#e0e0e0" strokeWidth={1.5} strokeDasharray="5 3" dot={false} isAnimationActive={false} connectNulls={false} />}
-                {showQqq && <Line type="monotone" dataKey="qqq_norm" stroke="#FFD700" strokeWidth={1.5} strokeDasharray="5 3" dot={false} isAnimationActive={false} connectNulls={false} />}
-                <Area type="monotone" dataKey="value" stroke="#00E5FF" fill="url(#navGrad)" strokeWidth={2} dot={false} activeDot={{ r: 3, fill: '#00E5FF' }} name="NAV" />
-                <Brush
-                  dataKey="label"
-                  height={22}
-                  stroke="var(--border)"
-                  fill="rgba(0,0,0,0.3)"
-                  travellerWidth={6}
-                  tickFormatter={() => ''}
-                  startIndex={Math.max(0, navData.length - Math.floor(navData.length * 0.4))}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          ) : (
-            <div style={{ height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11, fontFamily: 'JetBrains Mono' }}>
-              NO NAV DATA — WAITING FOR LOOP
-            </div>
-          )}
-        </div>
-
-        {/* Regime Panel */}
-        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', padding: 20 }}>
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.15em', marginBottom: 16 }}>MARKET REGIME</div>
-          {regime ? (
-            <div>
-              <div style={{ marginBottom: 16 }}><RegimeBadge regime={regime.regime} /></div>
-              {[
-                { label: 'VIX', value: regime.vix?.toFixed(1), bar: Math.min(100, (regime.vix / 50) * 100), color: regime.vix > 28 ? '#FF3B30' : regime.vix > 20 ? '#FFCC00' : '#00FF87' },
-                { label: 'FEAR/GREED', value: regime.fear_greed?.toFixed(0) + '/100', bar: regime.fear_greed, color: regime.fear_greed < 30 ? '#FF3B30' : regime.fear_greed > 70 ? '#00FF87' : '#FFCC00' },
-                { label: 'SPY 20D', value: (regime.spy_20d_return >= 0 ? '+' : '') + regime.spy_20d_return?.toFixed(2) + '%', bar: Math.min(100, Math.max(0, 50 + regime.spy_20d_return * 5)), color: regime.spy_20d_return >= 0 ? '#00FF87' : '#FF3B30' },
-                { label: 'BREADTH', value: (regime.breadth * 100)?.toFixed(0) + '%', bar: regime.breadth * 100, color: regime.breadth > 0.6 ? '#00FF87' : regime.breadth < 0.3 ? '#FF3B30' : '#FFCC00' },
-              ].map(({ label, value, bar, color }) => (
-                <div key={label} style={{ marginBottom: 14 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>{label}</span>
-                    <span style={{ fontSize: 11, fontFamily: 'JetBrains Mono', color }}>{value}</span>
-                  </div>
-                  <div style={{ height: 2, background: 'var(--border)', borderRadius: 1 }}>
-                    <div style={{ height: '100%', width: `${bar}%`, background: color, borderRadius: 1, transition: 'width 0.5s ease' }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div style={{ color: 'var(--text-muted)', fontSize: 12, fontFamily: 'JetBrains Mono' }}>LOADING...</div>
           )}
         </div>
       </div>
 
-      {/* Full-width Positions Table */}
-      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', marginBottom: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 20px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.15em' }}>
-            HOLDINGS ({positions.length})
-          </div>
-          <button
-            onClick={() => navigate('/positions')}
-            style={{ background: 'transparent', border: '1px solid var(--border)', color: 'var(--text-muted)', padding: '3px 10px', fontSize: 9, fontFamily: 'JetBrains Mono', cursor: 'pointer', letterSpacing: '0.1em' }}
-          >
-            FULL VIEW →
-          </button>
-        </div>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                {['TICKER', 'SIDE', 'QTY', 'ENTRY', 'CURRENT', 'MKT VALUE', 'STOP LOSS', 'TRAIL STOP', 'T1 +5%', 'T2 +10%', 'TAKE PROFIT', 'P&L ($)', 'RETURN'].map(h => (
-                  <th key={h} style={{
-                    padding: '8px 14px',
-                    textAlign: h === 'TICKER' || h === 'SIDE' ? 'left' : 'right',
-                    fontSize: 9, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono',
-                    letterSpacing: '0.12em', fontWeight: 500, whiteSpace: 'nowrap',
-                  }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {positions.length === 0 ? (
-                <tr><td colSpan={13} style={{ padding: '30px 14px', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 11 }}>NO HOLDINGS — AWAITING ALLOCATION</td></tr>
-              ) : (
-                positions.map(pos => {
-                  const pnlPos = n(pos.unrealized_pnl) >= 0;
-                  return (
-                    <tr
-                      key={pos.ticker}
-                      onClick={() => navigate('/positions')}
-                      className="table-row-hover"
-                      style={{ borderBottom: '1px solid rgba(255,255,255,0.04)', cursor: 'pointer' }}
-                    >
-                      <td style={{ padding: '10px 14px' }}>
-                        <span style={{ fontFamily: 'JetBrains Mono', fontWeight: 700, fontSize: 13 }}>{pos.ticker}</span>
-                      </td>
-                      <td style={{ padding: '10px 14px' }}>
-                        <span style={{
-                          fontSize: 9, fontFamily: 'JetBrains Mono', letterSpacing: '0.1em', padding: '2px 5px', border: '1px solid',
-                          color: pos.side === 'long' ? 'var(--success)' : 'var(--danger)',
-                          borderColor: pos.side === 'long' ? 'rgba(0,255,135,0.3)' : 'rgba(255,59,48,0.3)',
-                        }}>{pos.side?.toUpperCase()}</span>
-                      </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12 }}>{pos.qty}</td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12 }}>{n(pos.avg_entry_price || pos.entry_price) != null ? `$${n(pos.avg_entry_price || pos.entry_price).toFixed(2)}` : '—'}</td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12, color: 'var(--primary)' }}>{n(pos.current_price) != null ? `$${n(pos.current_price).toFixed(2)}` : '—'}</td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12 }}>{n(pos.market_value) != null ? `$${n(pos.market_value).toFixed(0)}` : '—'}</td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12, color: n(pos.stop_loss) > 0 ? '#FF3B30' : 'var(--text-muted)' }}>
-                        {n(pos.stop_loss) > 0 ? `$${n(pos.stop_loss).toFixed(2)}` : '—'}
-                      </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
-                        {pos.trailing_active ? (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                            <span style={{ fontSize: 8, color: '#FF9500', fontFamily: 'JetBrains Mono', letterSpacing: '0.08em', border: '1px solid rgba(255,149,0,0.4)', padding: '1px 3px' }}>TRAIL</span>
-                            <span style={{ color: '#FF9500' }}>${n(pos.trailing_stop)?.toFixed(2)}</span>
-                          </div>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>inactive</span>
-                        )}
-                      </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12, color: '#FFCC00' }}>
-                        {n(pos.target_1) > 0 ? `$${n(pos.target_1).toFixed(2)}` : '—'}
-                      </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12, color: '#FFCC00' }}>
-                        {n(pos.target_2) > 0 ? `$${n(pos.target_2).toFixed(2)}` : '—'}
-                      </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 12, color: n(pos.take_profit) > 0 ? '#00FF87' : 'var(--text-muted)' }}>
-                        {n(pos.take_profit) > 0 ? `$${n(pos.take_profit).toFixed(2)}` : '—'}
-                      </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right' }}>
-                        <div style={{ fontFamily: 'JetBrains Mono', fontSize: 12, color: pnlPos ? 'var(--success)' : 'var(--danger)' }}>
-                          {pnlPos ? '+' : ''}${n(pos.unrealized_pnl)?.toFixed(2)}
-                        </div>
-                      </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                          {pnlPos ? <TrendingUp size={11} color="var(--success)" /> : <TrendingDown size={11} color="var(--danger)" />}
-                          <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: pnlPos ? 'var(--success)' : 'var(--danger)' }}>
-                            {n(pos.unrealized_pnl_pct) >= 0 ? '+' : ''}{n(pos.unrealized_pnl_pct)?.toFixed(2)}%
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Full-width Agent Activity Table */}
+      {/* Live holdings */}
       <div style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-        <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.15em' }}>RECENT AGENT ACTIVITY</div>
+        <div style={{
+          padding: '12px 16px', borderBottom: '1px solid var(--border)',
+          fontFamily: 'JetBrains Mono', fontSize: 11, letterSpacing: '0.12em', color: 'var(--text-muted)',
+        }}>
+          LIVE HOLDINGS
         </div>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                {['TIME', 'TICKER', 'DECISION', 'REGIME', 'BAYESIAN', 'AGENTS', 'DURATION', 'REASONING'].map(h => (
-                  <th key={h} style={{
-                    padding: '8px 14px',
-                    textAlign: h === 'TICKER' || h === 'DECISION' || h === 'REASON' ? 'left' : 'right',
-                    fontSize: 9, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono',
-                    letterSpacing: '0.12em', fontWeight: 500, whiteSpace: 'nowrap',
-                  }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {agentLogs.length === 0 && recentActivity.length === 0 ? (
-                <tr><td colSpan={8} style={{ padding: '30px 14px', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 11 }}>NO AGENT ACTIVITY YET</td></tr>
-              ) : (
-                [...recentActivity.slice(0, 5), ...agentLogs].slice(0, 20).map((log, i) => {
-                  const approved = log.decision === 'APPROVE';
-                  const ts = log.created_at || log.timestamp;
+        {!positions.length ? (
+          <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
+            NO HOLDINGS — APPROVE ALLOCATION TO FUND THE BOOK
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  {['TICKER', 'QTY', 'ENTRY', 'CURRENT', 'MKT VALUE', 'P&L'].map((h) => (
+                    <th key={h} style={{
+                      textAlign: 'left', padding: '10px 16px', fontSize: 10, fontFamily: 'JetBrains Mono',
+                      letterSpacing: '0.1em', color: 'var(--text-muted)', borderBottom: '1px solid var(--border)',
+                    }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {positions.map((p) => {
+                  const pnl = Number(p.unrealized_pl ?? p.unrealized_pnl ?? 0);
                   return (
-                    <tr key={log.decision_id || log.id || i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                      <td style={{ padding: '8px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 10, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                        {ts ? formatLocalDateTime(ts) : '—'}
-                      </td>
-                      <td style={{ padding: '8px 14px', fontFamily: 'JetBrains Mono', fontWeight: 600, fontSize: 12 }}>{log.ticker || '—'}</td>
-                      <td style={{ padding: '8px 14px' }}>
-                        <span style={{
-                          fontSize: 9, padding: '2px 6px', border: '1px solid', fontFamily: 'JetBrains Mono', letterSpacing: '0.08em',
-                          color: approved ? 'var(--success)' : 'var(--danger)',
-                          borderColor: approved ? 'rgba(0,255,135,0.3)' : 'rgba(255,59,48,0.3)',
-                          background: approved ? 'rgba(0,255,135,0.06)' : 'rgba(255,59,48,0.06)',
-                        }}>{log.decision || log.type?.toUpperCase() || '—'}</span>
-                      </td>
-                      <td style={{ padding: '8px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 10, color: 'var(--text-muted)' }}>{log.regime || '—'}</td>
-                      <td style={{ padding: '8px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 11, color: 'var(--text-primary)' }}>
-                        {log.bayesian_score != null ? log.bayesian_score.toFixed(3) : '—'}
-                      </td>
-                      <td style={{ padding: '8px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 11, color: 'var(--text-muted)' }}>
-                        {log.agent_count != null ? log.agent_count : '—'}
-                      </td>
-                      <td style={{ padding: '8px 14px', textAlign: 'right', fontFamily: 'JetBrains Mono', fontSize: 10, color: 'var(--text-muted)' }}>
-                        {log.duration_s != null ? `${log.duration_s}s` : '—'}
-                      </td>
-                      <td style={{ padding: '8px 14px', fontFamily: 'JetBrains Mono', fontSize: 10, color: 'var(--text-muted)', maxWidth: 300 }}>
-                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {log.reasoning || '—'}
-                        </div>
+                    <tr key={p.symbol || p.ticker} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                      <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono', fontWeight: 700 }}>{p.symbol || p.ticker}</td>
+                      <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono', fontSize: 12 }}>{p.qty}</td>
+                      <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono', fontSize: 12 }}>${Number(p.avg_entry_price || p.entry_price || 0).toFixed(2)}</td>
+                      <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono', fontSize: 12 }}>${Number(p.current_price || p.market_value / (p.qty || 1) || 0).toFixed(2)}</td>
+                      <td style={{ padding: '12px 16px', fontFamily: 'JetBrains Mono', fontSize: 12 }}>${Number(p.market_value || 0).toFixed(0)}</td>
+                      <td style={{
+                        padding: '12px 16px', fontFamily: 'JetBrains Mono', fontSize: 12,
+                        color: pnl >= 0 ? 'var(--success)' : '#FF3B30',
+                      }}>
+                        {pnl >= 0 ? '+' : ''}{pnl.toFixed(2)}
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
-      {showBriefModal && <MorningBriefModal onClose={() => setShowBriefModal(false)} />}
     </div>
   );
 }

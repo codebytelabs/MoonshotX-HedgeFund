@@ -12,10 +12,13 @@ Research-to-portfolio hedge fund OS. Successor to MoonshotX (intraday sunset).
 | 2 Narrative | Theme / thesis scores (`fund/narrative.py`) |
 | 3 Fundamentals | QoQ / insider proxies + EdgarTools when installed |
 | 4 Score | 8-factor composite, floor 7.0 |
-| 5–6 Risk + Alloc | HRP / inverse-vol, 20% name cap, human approve |
-| 7 Monitor | Thesis-decay flags |
+| 5–6 Risk + Alloc | **4 sleeves** — Core ~45% · Value ~28% · Disrupt ~15% · Discovery ~12% (regime-scaled) |
+| 7 Execute | Autonomous rebalance on Alpaca (sell extras → buy targets) |
+| 8 Monitor | Thesis-decay flags; extreme fear → cash; EMERGENCY HALT override |
 
-Intraday entries **disabled** (`FUND_MODE` / `DISABLE_INTRADAY`). Core book holds overnight. Swing book enabled by default (95% budget, weekly cadence).
+Sleeves use distinct universes + factor tilts (quality/value vs innovation/momentum) so the book is not megacap-only. Discovery is capped small (≤2.5%/name) for liquidity.
+
+Intraday entries **disabled** (`FUND_MODE` / `DISABLE_INTRADAY`). Core book holds overnight (~95% invested budget).
 
 ## Dual accounts
 
@@ -27,11 +30,11 @@ Intraday entries **disabled** (`FUND_MODE` / `DISABLE_INTRADAY`). Core book hold
 ```bash
 cd backend
 pip install -r requirements.txt
-export FUND_MODE=true DISABLE_INTRADAY=true ENABLE_SWING_BOOK=true
+export FUND_MODE=true DISABLE_INTRADAY=true FUND_AUTONOMY=true
 uvicorn server:app --port 8001
 ```
 
-API: `/api/fund/status`, `POST /api/fund/pipeline/run`, `/api/fund/allocation`, `POST /api/fund/allocation/approve`
+API: `/api/fund/status`, `POST /api/fund/pipeline/run`, `/api/fund/allocation/execute`, `POST /api/fund/allocation/approve` (approve+execute)
 
 UI: Portfolio · Holdings · Research · Allocation · Theses · Performance · Watchlist
 

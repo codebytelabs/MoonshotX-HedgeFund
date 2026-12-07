@@ -12,30 +12,25 @@ def _clamp(x: float) -> float:
 
 
 def _heuristic(ticker: str, md: dict) -> dict[str, Any]:
-    ret_1m = float(md.get("ret_1m") or 0.0)
-    ret_3m = float(md.get("ret_3m") or 0.0)
+    """Neutral defaults — do not drive composite via short-term momentum aliases."""
     news = int(md.get("news_count") or 0)
     vol = float(md.get("volatility") or 0.0)
     mcap = md.get("market_cap") or 0
+    ret_12_1 = float(md.get("ret_12_1") or 0.0)
+    ret_12m = float(md.get("ret_12m") or 0.0)
 
-    # Momentum → narrative / relative_market
-    mom = 0.6 * ret_3m + 0.4 * ret_1m
-    narrative = _clamp(5.0 + mom * 25.0 + min(2.0, news / 10.0))
-    relative_market = _clamp(5.0 + mom * 30.0)
+    # Neutral baseline; light news tilt only
+    narrative = _clamp(5.0 + min(1.5, news / 12.0))
+    relative_market = 5.0
+    innovation = _clamp(5.0 + min(2.0, news / 10.0))
+    partnerships = _clamp(5.5 + (0.8 if mcap and mcap > 50e9 else 0.0) + min(1.0, news / 20.0))
 
-    # Innovation proxy: growth names + news intensity
-    innovation = _clamp(5.0 + min(3.0, news / 8.0) + (1.5 if ret_3m > 0.1 else 0.0))
-    # Partnerships proxy: large-cap + sector presence (weak heuristic)
-    partnerships = _clamp(5.5 + (1.0 if mcap and mcap > 50e9 else 0.0) + min(1.5, news / 15.0))
-
-    # Soft-penalize extreme vol for narrative quality
     if vol > 0.6:
-        narrative = _clamp(narrative - 1.0)
-        relative_market = _clamp(relative_market - 0.5)
+        narrative = _clamp(narrative - 0.5)
 
     thesis = (
-        f"{ticker}: {'momentum' if mom > 0.05 else 'mixed' if mom > -0.05 else 'weak'} "
-        f"tape ({ret_1m:+.1%} 1m / {ret_3m:+.1%} 3m), news={news}"
+        f"{ticker}: quality-first sleeve candidate; "
+        f"12-1={ret_12_1:+.1%} 12m={ret_12m:+.1%}, news={news} (heuristic)"
     )
     return {
         "narrative": narrative,
@@ -43,7 +38,7 @@ def _heuristic(ticker: str, md: dict) -> dict[str, Any]:
         "partnerships": partnerships,
         "relative_market": relative_market,
         "thesis": thesis,
-        "source": "heuristic",
+        "source": "heuristic_neutral",
     }
 
 
@@ -52,7 +47,7 @@ async def score_narrative(
     md: dict,
     llm_fn: Optional[Callable] = None,
 ) -> dict:
-    """Score narrative factors 0–10. Uses llm_fn when provided, else heuristics from md."""
+    """Score narrative factors 0–10. Uses llm_fn when provided, else neutral heuristics."""
     ticker = (ticker or md.get("ticker") or "").upper()
     if llm_fn is not None:
         try:

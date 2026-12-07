@@ -63,7 +63,7 @@ export default function Allocation() {
   }, [fetchData]);
 
   const handleApprove = async () => {
-    if (!window.confirm('Approve proposed allocation weights?')) return;
+    if (!window.confirm('Rebalance live broker book to these weights? Sells extras, then buys targets.')) return;
     setApproving(true);
     setMessage('');
     try {
@@ -77,8 +77,16 @@ export default function Allocation() {
         setApproving(false);
         return;
       }
-      await axios.post(`${apiBase}/fund/allocation/approve`, { run_id: runId });
-      setMessage('Allocation approved');
+      const r = await axios.post(`${apiBase}/fund/allocation/approve`, { run_id: runId, execute: true });
+      const ex = r?.data?.execution;
+      const n = ex?.orders_executed ?? 0;
+      setMessage(
+        ex?.status === 'queued_market_closed'
+          ? 'Approved — queued until market open'
+          : ex?.status === 'halted'
+            ? 'Approved — execution blocked (halted)'
+            : `Executed: ${n} order(s) · ${ex?.status || 'done'}`,
+      );
       await fetchData();
     } catch (e) {
       setMessage(e?.response?.data?.detail || e?.message || 'Approve failed');
@@ -109,7 +117,7 @@ export default function Allocation() {
             ALLOCATION
           </h1>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-            Proposed portfolio weights &nbsp;•&nbsp; Cash buffer &nbsp;•&nbsp; Pipeline composites
+            Multi-sleeve weights (Core · Value · Disrupt · Darkhorse) · force rebalance override
           </div>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -140,7 +148,7 @@ export default function Allocation() {
             }}
           >
             <Check size={12} />
-            {approving ? 'APPROVING…' : 'APPROVE'}
+            {approving ? 'EXECUTING…' : 'REBALANCE NOW'}
           </button>
         </div>
       </div>

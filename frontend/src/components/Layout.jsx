@@ -125,7 +125,7 @@ export default function Layout({ children }) {
             <span style={{ fontFamily: 'JetBrains Mono', fontWeight: 700, fontSize: 15, color: 'var(--primary)', letterSpacing: '0.05em' }}>
               MOONSHOTX HEDGEFUND
             </span>
-            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 10, color: 'var(--text-muted)', letterSpacing: '0.1em' }}>v1.1</span>
+            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 10, color: 'var(--text-muted)', letterSpacing: '0.1em' }}>v2.0</span>
           </div>
           {/* Status indicator */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 16 }}>
@@ -186,13 +186,17 @@ export default function Layout({ children }) {
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>LOOPS</span>
-            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: 'var(--primary)' }}>{systemStatus.loop_count}</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>MODE</span>
+            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--primary)' }}>FUND</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>LLM $</span>
-            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: systemStatus.llm_cost_today > 20 ? '#FF3B30' : 'var(--text-secondary)' }}>
-              ${systemStatus.llm_cost_today.toFixed(2)}
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>PM</span>
+            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--success)' }}>AUTO</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>ENGINE</span>
+            <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: 'var(--text-secondary)' }}>
+              {systemStatus.is_running ? 'ON' : 'OFF'}
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -247,14 +251,8 @@ export default function Layout({ children }) {
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>LOOPS</span>
-          <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: 'var(--primary)' }}>{systemStatus.loop_count}</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>LLM $</span>
-          <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: systemStatus.llm_cost_today > 20 ? '#FF3B30' : 'var(--text-secondary)' }}>
-            ${systemStatus.llm_cost_today.toFixed(2)}
-          </span>
+          <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', letterSpacing: '0.1em' }}>PM</span>
+          <span style={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: 'var(--success)' }}>AUTO</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {connected ? <Wifi size={12} color="var(--success)" /> : <WifiOff size={12} color="var(--text-muted)" />}

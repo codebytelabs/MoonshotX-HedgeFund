@@ -132,16 +132,53 @@ class TradingLoop:
             self._reversal_entries_today = 0
 
     async def _fund_cycle(self, regime: str, portfolio_value: float):
-        """Weekly research pipeline + swing/core book maintenance (HedgeFund mode)."""
+        """Daily research + monthly autonomous rebalance (HedgeFund mode)."""
+        from fund.config import FUND_AUTONOMY, FUND_REBALANCE_DAYS, INVESTED_BUDGET_PCT
+
         today = datetime.now(timezone.utc).date()
         if not hasattr(self, "_fund_pipeline_date"):
             self._fund_pipeline_date = None
-        # Run research pipeline once per calendar day (leader / standalone only)
+        if not hasattr(self, "_fund_last_rebalance_date"):
+            self._fund_last_rebalance_date = None
+
+        # Drain any market-closed queue first
+        try:
+            from fund.rebalancer import drain_queued_rebalances
+            drained = await drain_queued_rebalances(self.broker, self.db, portfolio_value)
+            if drained:
+                logger.info(f"[FUND] Drained queued rebalance: {drained.get('status')}")
+        except Exception as e:
+            logger.warning(f"[FUND] Queue drain skipped: {e}")
+
+        try:
+            from server import state as _app_state
+            if getattr(_app_state, "is_halted", False):
+                logger.info("[FUND] Halted — skip pipeline/execute")
+                return
+        except Exception:
+            pass
+
+        # Extreme fear → cash the book when autonomous (immediate, not monthly)
+        if FUND_AUTONOMY and regime in ("extreme_fear",) and portfolio_value > 0:
+            try:
+                from fund.rebalancer import rebalance_to_weights
+                await rebalance_to_weights(
+                    self.broker, self.db, {"CASH": 1.0}, portfolio_value,
+                    run_id="regime_cash", force_cash=True,
+                    invested_budget_pct=INVESTED_BUDGET_PCT,
+                )
+                self._fund_last_rebalance_date = today
+            except Exception as e:
+                logger.error(f"[FUND] Fear cash-out failed: {e}")
+            return
+
+        report = None
+        # Leader / standalone: run research once per day
         if self._brain_mode != "consumer" and self._fund_pipeline_date != today:
             try:
                 from fund.engine import FundEngine
                 engine = FundEngine(self.db, data_broker=self.data_broker)
-                report = await engine.run_pipeline()
+                report = await engine.run_pipeline(regime=regime)
                 self._fund_pipeline_date = today
                 logger.info(
                     f"[FUND] Pipeline run={report.get('run_id')} "
@@ -156,16 +193,60 @@ class TradingLoop:
                 })
             except Exception as e:
                 logger.error(f"[FUND] Pipeline error: {e}")
-        # Swing / core book rebalance check (does not auto-buy without ENABLE)
-        try:
-            from trading.swing_manager import SwingManager
-            swing = SwingManager(self.db, self.broker)
-            if swing.enabled and portfolio_value > 0:
-                result = await swing.check_and_rebalance(regime, portfolio_value)
-                if result.get("status") not in ("disabled", "ok", None):
-                    logger.info(f"[FUND] Swing: {result}")
-        except Exception as e:
-            logger.warning(f"[FUND] Swing check skipped: {e}")
+
+        # Monthly execution cadence (not daily on pipeline alone)
+        days_since = (
+            (today - self._fund_last_rebalance_date).days
+            if self._fund_last_rebalance_date else FUND_REBALANCE_DAYS
+        )
+        should_execute = self._fund_last_rebalance_date is None or days_since >= FUND_REBALANCE_DAYS
+
+        if FUND_AUTONOMY and portfolio_value > 0 and should_execute:
+            try:
+                from fund.engine import FundEngine
+                from fund.rebalancer import rebalance_to_weights
+                engine = FundEngine(self.db, data_broker=self.data_broker)
+                run_id, weights = "", {}
+                if report and report.get("allocation"):
+                    run_id = report["run_id"]
+                    weights = report["allocation"]
+                    if not report.get("approved"):
+                        await engine.approve_allocation(run_id)
+                else:
+                    run_id, weights = await engine.get_allocation_weights()
+                if weights:
+                    result = await rebalance_to_weights(
+                        self.broker, self.db, weights, portfolio_value,
+                        run_id=run_id or "latest",
+                        invested_budget_pct=INVESTED_BUDGET_PCT,
+                    )
+                    self._fund_last_rebalance_date = today
+                    logger.info(f"[FUND] Autonomy execute: {result.get('status')} orders={result.get('orders_executed')}")
+                    self.broadcast({
+                        "type": "fund_rebalance",
+                        "run_id": run_id,
+                        "status": result.get("status"),
+                        "orders_executed": result.get("orders_executed"),
+                        "ts": datetime.now(timezone.utc).isoformat(),
+                    })
+            except Exception as e:
+                logger.error(f"[FUND] Autonomy execute error: {e}")
+            return  # scored book owns capital — skip ETF swing macro
+
+        if FUND_AUTONOMY:
+            return  # research-only day — skip swing macro
+
+        # Non-autonomy fallback: swing ETF book only
+        if not FUND_AUTONOMY:
+            try:
+                from trading.swing_manager import SwingManager
+                swing = SwingManager(self.db, self.broker)
+                if swing.enabled and portfolio_value > 0:
+                    result = await swing.check_and_rebalance(regime, portfolio_value)
+                    if result.get("status") not in ("disabled", "ok", None):
+                        logger.info(f"[FUND] Swing: {result}")
+            except Exception as e:
+                logger.warning(f"[FUND] Swing check skipped: {e}")
 
     async def _cycle(self, state):
         self.loop_count += 1
